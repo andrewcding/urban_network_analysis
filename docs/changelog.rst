@@ -3,6 +3,17 @@ Changelog
 
 This page will track changes in future UNA releases.
 
+.. rubric:: Unreleased
+
+- **Access elasticity for trip generation.** New
+  ``flow_decay_method = "gravity_power"``: an origin's trips are its weight
+  times ``(gravity / flow_gravity_reference) ^ flow_access_elasticity``.
+  ``flow_gravity_reference`` is ``"auto"`` (weighted mean gravity of the
+  origins with access) or a number; ``flow_access_ratio_min`` and
+  ``flow_access_ratio_max`` optionally limit the ratio. Works in both flow
+  engines and can be set per row of a pairing table. Existing modes are
+  unchanged.
+
 .. rubric:: v2.6.1
 
 - **Network edge UID column in flow output.** The ``network_uid_column``

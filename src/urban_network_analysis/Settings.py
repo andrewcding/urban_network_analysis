@@ -178,7 +178,13 @@ class Settings:
     # destinations while contributing little decayed volume itself),
     # which is why "gravity_cap" superseded it. flow_gravity_cap is
     # ignored in this mode.
-    flow_decay_method: Literal["closest", "gravity_cap", "destination_decay"] = "closest"
+    #
+    # "gravity_power" — trips = weight x (gravity / flow_gravity_reference)
+    # ** flow_access_elasticity. Unlike "gravity_cap" it never saturates,
+    # and the elasticity sets how strongly trips respond to access (0 = not
+    # at all: every origin that reaches a destination sends its full
+    # weight). flow_gravity_cap is ignored in this mode.
+    flow_decay_method: Literal["closest", "gravity_cap", "destination_decay", "gravity_power"] = "closest"
     # flow_gravity_cap accepts either a NUMBER (the cap value in
     # destination-weight × decay units, or count units if
     # flow_destination_weights = False) or a PERCENTILE STRING such as
@@ -193,6 +199,24 @@ class Settings:
     # the cap on the BASELINE run and pin the resolved number in the
     # scenario run — do not let both legs auto-derive.
     flow_gravity_cap: float | str = 1.0         # Required if decay_method = "gravity_cap"
+
+    # Access elasticity (flow_decay_method = "gravity_power" only):
+    #   flow_access_elasticity  the exponent. Required in this mode.
+    #   flow_gravity_reference  the gravity at which an origin sends exactly
+    #       its weight. "auto" = mean gravity over origins with gravity > 0,
+    #       weighted by origin weight, or a number > 0. The resolved number is
+    #       logged and written back to this field, so saved settings echo it
+    #       (and a second RunFlow() on the same settings object reuses it;
+    #       set "auto" again to re-derive). Origins are compared with this
+    #       run's average, so for scenario comparisons derive it on the
+    #       BASELINE run and pin the number in the scenario run.
+    #   flow_access_ratio_min / _max  optional limits on gravity / reference,
+    #       applied before the exponent. None = no limit. "auto" with a limit
+    #       needs one extra pass over the origins (distances only).
+    flow_access_elasticity: float | None = None
+    flow_gravity_reference: float | str = "auto"
+    flow_access_ratio_min: float | None = None
+    flow_access_ratio_max: float | None = None
 
     flow_path_detour_penalty: Literal["equal", "exponential", "logistic"] = "logistic"
 
@@ -375,8 +399,11 @@ class Settings:
                 elif default is not _dc.MISSING and isinstance(default, bool):
                     s = str(raw).strip().lower()
                     value = s in ('true', 't', '1', 'yes', 'y')
-                elif key == 'flow_gravity_cap':
-                    # Accepts a number or a percentile string ("p95", "max").
+                elif key in ('flow_gravity_cap', 'flow_gravity_reference',
+                             'flow_access_elasticity',
+                             'flow_access_ratio_min', 'flow_access_ratio_max'):
+                    # Number, or a string ("p95", "max", "auto"). Anything
+                    # else stays a string so Validation() can reject it.
                     s = str(raw).strip()
                     try:
                         value = float(s)
@@ -535,6 +562,73 @@ class Settings:
                         f"generation should saturate at 100%, or to a percentile "
                         f"string like 'p95' to derive it automatically."
                     )
+
+        # Access elasticity settings belong to flow_decay_method='gravity_power'.
+        if self.flow_decay_method == 'gravity_power':
+            def _num(name, required=False, positive=False):
+                val = getattr(self, name)
+                if val is None or (isinstance(val, str) and not val.strip()):
+                    if required:
+                        errors.append(
+                            f"{name} is required when "
+                            f"flow_decay_method='gravity_power'."
+                        )
+                    setattr(self, name, None)
+                    return None
+                try:
+                    num = float(val)
+                except (TypeError, ValueError):
+                    num = float('nan')
+                if not np.isfinite(num) or (positive and num <= 0.0):
+                    errors.append(
+                        f"{name} must be a finite number"
+                        + (" > 0" if positive else "") + f"; got {val!r}."
+                    )
+                    return None
+                setattr(self, name, num)
+                return num
+
+            if not self.flow_decay:
+                errors.append(
+                    "flow_decay_method='gravity_power' requires flow_decay=True."
+                )
+            if self.use_nearest_destination:
+                errors.append(
+                    "flow_decay_method='gravity_power' cannot be combined with "
+                    "use_nearest_destination=True: access needs all reachable "
+                    "destinations."
+                )
+            _num('flow_access_elasticity', required=True)
+            ref = self.flow_gravity_reference
+            if isinstance(ref, str) and ref.strip().lower() == 'auto':
+                self.flow_gravity_reference = 'auto'
+            elif ref is None or (isinstance(ref, str) and not ref.strip()):
+                self.flow_gravity_reference = 'auto'
+            else:
+                try:
+                    num = float(ref)
+                except (TypeError, ValueError):
+                    num = float('nan')
+                if not np.isfinite(num) or num <= 0.0:
+                    errors.append(
+                        f"flow_gravity_reference must be 'auto' or a number > 0; "
+                        f"got {ref!r}."
+                    )
+                else:
+                    self.flow_gravity_reference = num
+            lo = _num('flow_access_ratio_min', positive=True)
+            hi = _num('flow_access_ratio_max', positive=True)
+            if lo is not None and hi is not None and lo > hi:
+                errors.append(
+                    f"flow_access_ratio_min ({lo}) must not exceed "
+                    f"flow_access_ratio_max ({hi})."
+                )
+        elif self.flow_access_elasticity is not None:
+            errors.append(
+                f"flow_access_elasticity is set but flow_decay_method="
+                f"{self.flow_decay_method!r} ignores it. Set "
+                f"flow_decay_method='gravity_power', or leave it blank."
+            )
 
         if self.search_radius <= 0:
             errors.append("search_radius must be > 0")

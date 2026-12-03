@@ -628,7 +628,7 @@ destinations.
 
 .. py:data:: flow_decay_method
 
-   :Type: ``one of "closest" | "gravity_cap" | "destination_decay"``
+   :Type: ``one of "closest" | "gravity_cap" | "destination_decay" | "gravity_power"``
    :Default: ``"closest"``
 
    How the decay factor is aggregated across an origin's reachable
@@ -651,6 +651,53 @@ destinations.
    destination can reduce total trips. Prefer ``"gravity_cap"`` for new
    analyses; see :doc:`../concepts/gravity_and_decay` for a recipe on
    reproducing Madina results.
+
+   ``"gravity_power"`` scales each origin by its access:
+   ``T(o) = W(o) × (gravity(o) / flow_gravity_reference) ^
+   flow_access_elasticity``. It never saturates. The split over
+   destinations and the routing are unchanged. Not available with
+   ``use_nearest_destination = True`` or ``flow_decay = False``.
+
+.. py:data:: flow_access_elasticity
+
+   :Type: ``float`` or blank
+   :Default: blank
+
+   Exponent of ``"gravity_power"`` (required in that mode). ``0`` ignores
+   access: every origin that reaches a destination sends its full weight.
+   ``0.35`` means that doubling access raises an origin's trips by about
+   27 %. Setting it under any other ``flow_decay_method`` is an error.
+
+.. py:data:: flow_gravity_reference
+
+   :Type: ``"auto"`` or ``float``
+   :Default: ``"auto"``
+
+   Gravity at which an origin sends exactly its weight
+   (``"gravity_power"`` only). ``"auto"`` is the mean gravity of all origins
+   that reach a destination, weighted by origin weight (equal weights if
+   ``flow_origin_weights = False``). It uses the flow run's own gravity and,
+   without ratio limits, needs no extra pass. The number used is logged,
+   written back into the settings, and stored on
+   ``una.resolved_gravity_reference``; the gravity of every origin is on
+   ``una.flow.origin_gravity``.
+
+   .. warning::
+
+      For scenario comparisons, derive the reference on the **baseline**
+      run and pin the number in the scenario run. Otherwise the average
+      moves with access and hides part of the change.
+
+.. py:data:: flow_access_ratio_min
+
+.. py:data:: flow_access_ratio_max
+
+   :Type: ``float`` or blank
+   :Default: blank (no limit)
+
+   Optional limits on ``gravity / flow_gravity_reference``, applied before
+   the exponent (``"gravity_power"`` only). With ``flow_gravity_reference =
+   "auto"`` a limit costs one extra pass over the origins (distances only).
 
 .. py:data:: flow_gravity_cap
 
