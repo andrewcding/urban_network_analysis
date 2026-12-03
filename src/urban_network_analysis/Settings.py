@@ -281,6 +281,30 @@ class Settings:
     flow_track_origins_per_destination: bool = False
     flow_compute_node_flow: bool = False
 
+    # Origin-edge tracking (aggregate_flow engine only).  Records how much
+    # of each origin's flow lands on a chosen set of network edges and
+    # exports it as <file_name>_origin_edge_flow.* — a long table with one
+    # row per (origin, tracked edge) pair carrying flow:
+    #   origin_idx (row of the origins file), [origin uid column],
+    #   edge_id (row of the network file), [network uid column], flow
+    #   (AB + BA, same units as edge flow).
+    # Summed over origins it reproduces edge_flow on the tracked edges, so
+    # any per-origin reweighting (e.g. by origin attributes) can be done
+    # after one run, without rerunning the flow.
+    # Values:
+    #   None / ""                 off (default)
+    #   "all"                     every network edge (the table can get large)
+    #   "<col>" or "<col>,<col>"  network column(s): an edge is tracked when
+    #                             any of them is non-zero / true
+    #   list / array of ints      edge ids (Python API only)
+    # Size: one row per (origin, tracked edge it loads), so "all" on a large
+    # network can reach hundreds of millions of rows — prefer a column / id
+    # selection.  Each origin costs two gathers over the tracked edges.
+    # Rows are exact for the run they come from; with an automatic
+    # flow_gravity_cap ("p95", ...) the cap depends on all origins, so a
+    # rerun with a subset of origins is not comparable row by row.
+    flow_track_origin_edges: str | list | None = None
+
     # NOTE (v2.4.3): the previous KNN-based elastic feature
     # (flow_elastic_origin_weight, flow_elastic_min_factor,
     # flow_elastic_low_percentile) has been REMOVED.  Trip-generation
@@ -527,6 +551,14 @@ class Settings:
         if engine not in ('k_alternatives', 'aggregate_flow'):
             errors.append(
                 f"flow_engine must be 'k_alternatives' or 'aggregate_flow', got {engine!r}"
+            )
+
+        track = self.flow_track_origin_edges
+        track_on = (track is not None and not isinstance(track, str)) or bool((track or '').strip())
+        if track_on and engine != 'aggregate_flow':
+            errors.append(
+                "flow_track_origin_edges requires flow_engine='aggregate_flow' "
+                f"(got {engine!r})."
             )
 
         # Route-alternatives output (v2.5.2).
